@@ -1,0 +1,768 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>3D Auto-Rigger v4</title><style>
+body{margin:0;font-family:system-ui,sans-serif;background:#121216;color:#fff;overflow:hidden}
+#ui{position:fixed;top:10px;left:10px;z-index:10;background:rgba(22,22,28,.95);padding:12px;border-radius:10px;border:1px solid #333;width:300px;display:flex;flex-direction:column;gap:7px;max-height:94vh;overflow-y:auto}
+button,input,select,textarea{background:#262630;color:#fff;border:1px solid #444;padding:6px 8px;border-radius:6px;cursor:pointer;font-size:12px}
+button.primary{background:#3b82f6;border-color:#2563eb;font-weight:600}
+button.success{background:#10b981;border-color:#059669;font-weight:600}
+.row{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px;color:#d4d4d8}
+.row>input[type=range]{flex:1;padding:0;min-width:0}
+.row.btns button{flex:1}
+.badge{background:#1e293b;border:1px solid #334155;padding:7px;border-radius:6px;font-size:11.5px;color:#93c5fd;line-height:1.4}
+.warn{background:#3b2a12;border-color:#92561a;color:#fcd34d}
+details{border:1px solid #2e2e38;border-radius:8px;padding:6px 8px}
+summary{cursor:pointer;font-size:12.5px;font-weight:600;color:#e4e4e7}
+details>*:not(summary){margin-top:6px}
+#sel{font-size:12.5px;color:#38bdf8;font-weight:600}
+#status{font-size:11.5px;color:#a1a1aa;word-break:break-word}
+#testPanel{display:none;flex-direction:column;gap:7px}
+.xyz input{width:62px}
+textarea{width:100%;height:90px;font-family:monospace;font-size:10.5px;box-sizing:border-box}
+label{font-size:12px;color:#d4d4d8}
+</style><script type="importmap">{"imports":{
+"three":"https://unpkg.com/three@0.169.0/build/three.module.js",
+"three/addons/":"https://unpkg.com/three@0.169.0/examples/jsm/"
+}}</script></head><body>
+<div id="ui">
+  <strong style="font-size:14px">3D Auto-Rigger v4</strong>
+  <input type="file" id="file" accept=".glb">
+  <div id="inspectBox" class="badge" style="display:none"></div>
+  <div id="detectBox" class="badge warn" style="display:none"></div>
+
+  <div id="editPanel" style="display:flex;flex-direction:column;gap:7px">
+    <details open><summary>1. Bones (pins) - move or place manually</summary>
+      <div class="row"><span>Pin</span><select id="pinSel" style="flex:1"></select></div>
+      <div id="sel">Click a sphere, or pick a pin above</div>
+      <div class="row xyz"><span>XYZ</span><input type="number" id="px" step="0.005"><input type="number" id="py" step="0.005"><input type="number" id="pz" step="0.005"></div>
+      <label><input type="checkbox" id="clickPlace"> Click-to-place the selected pin on the model</label>
+      <label><input type="checkbox" id="autoNext" checked> After placing, jump to the next pin</label>
+      <div class="row"><span>Depth in body</span><input type="range" id="depth" min="0" max="1" step="0.05" value="0.5"><span id="depthVal">50%</span></div>
+      <label><input type="checkbox" id="sym" checked> Symmetry (mirror .L / .R)</label>
+      <div class="row btns"><button id="undoBtn">Undo</button><button id="redoBtn">Redo</button><button id="xray">X-Ray</button></div>
+      <div class="row btns"><button id="resetAuto">Reset to AI</button><button id="tmplBtn">Template</button></div>
+      <div class="row btns"><button id="savePins">Save pins</button><button id="loadPinsBtn">Load pins</button></div>
+      <input type="file" id="loadPins" accept=".json" style="display:none">
+    </details>
+
+    <details open><summary>2. Eyes, eyelids, lashes</summary>
+      <div class="row"><span>Blink mode</span>
+        <select id="blinkMode">
+          <option value="auto">Auto-detect</option>
+          <option value="weighted_lids">Weighted lids (skin slides over eye) - painted eyes</option>
+          <option value="procedural_lids">Dome lids + lashes (separate eyeballs)</option>
+          <option value="bones_only">Eyelid bones only</option>
+          <option value="keep_shapekeys">Keep existing shape keys</option>
+        </select></div>
+      <div class="row"><span>Eyelid colour</span><input type="color" id="lidColor" value="#e8be9e" style="width:44px;height:26px;padding:1px"></div>
+      <div class="row"><span>Lash colour</span><input type="color" id="lashColor" value="#1a1414" style="width:44px;height:26px;padding:1px"></div>
+      <label><input type="checkbox" id="lashMatch" checked> Lashes match skin tone</label>
+      <div class="row"><span>Eye cap size</span><input type="range" id="lidScale" min="0.5" max="1.8" step="0.05" value="1"><span id="lidScaleVal">1.00</span></div>
+      <div class="row"><span>Eye width</span><input type="range" id="lidWidth" min="0.8" max="2.5" step="0.05" value="1.3"><span id="lidWidthVal">1.30</span></div>
+      <div class="row"><span>Lid forward</span><input type="range" id="lidFwd" min="-0.5" max="1.5" step="0.05" value="0"><span id="lidFwdVal">0.00</span></div>
+    </details>
+
+    <details open><summary>3. Mouth / lips</summary>
+      <div style="font-size:11px;color:#a1a1aa">Place 4 pins: lip.U (centre of upper lip), lip.D (centre of lower lip), mouth.L and mouth.R (corners).</div>
+      <label><input type="checkbox" id="jawW" checked> Lip weights (upper lip, lower lip + chin)</label>
+      <div class="row"><span>Chin follow</span><input type="range" id="jawRange" min="0.4" max="1.8" step="0.05" value="1"><span id="jawRangeVal">1.00</span></div>
+    </details>
+
+    <button class="primary" id="rigBtn" disabled>Rig &amp; test</button>
+  </div>
+
+  <div id="testPanel">
+    <strong style="font-size:13px;color:#34d399">Live rig preview</strong>
+    <div class="row"><span>Blink</span><input type="range" id="blinkSlider" min="0" max="1" step="0.01" value="0"></div>
+    <div class="row"><span>Wink L</span><input type="range" id="winkL" min="0" max="1" step="0.01" value="0"></div>
+    <div class="row"><span>Wink R</span><input type="range" id="winkR" min="0" max="1" step="0.01" value="0"></div>
+    <div class="row"><span>Mouth open</span><input type="range" id="talkSlider" min="0" max="1" step="0.01" value="0"></div>
+    <div class="row"><span>Mouth close</span><input type="range" id="lipClose" min="0" max="1" step="0.01" value="0"></div>
+    <div class="row"><span>Upper lip</span><input type="range" id="lipU" min="0" max="1" step="0.01" value="0"></div>
+    <div class="row"><span>Lower lip</span><input type="range" id="lipD" min="0" max="1" step="0.01" value="0"></div>
+    <div class="row"><span>Look L/R</span><input type="range" id="lookX" min="-1" max="1" step="0.02" value="0"></div>
+    <div class="row"><span>Look up/down</span><input type="range" id="lookY" min="-1" max="1" step="0.02" value="0"></div>
+    <div class="row btns"><button id="autoBlinkBtn">Auto-blink: OFF</button><button id="autoTalkBtn">Auto-talk: OFF</button></div>
+    <details id="morphDetails" style="display:none"><summary>Shape keys found in model</summary><div id="morphBox"></div></details>
+    <details open><summary>Built-in motions (adjust to your model)</summary>
+      <div class="row"><span>Motion</span>
+        <select id="motionSel" style="flex:1">
+          <option value="none">None (T-pose)</option><option value="idle">Idle</option><option value="walk">Walk</option>
+          <option value="run">Run</option><option value="sit">Sit</option><option value="wave">Wave</option><option value="jump">Jump</option>
+        </select></div>
+      <div class="row"><span>Speed</span><input type="range" id="mSpeed" min="0.2" max="2.5" step="0.05" value="1"></div>
+      <div class="row"><span>Stride / size</span><input type="range" id="mStride" min="0" max="1.8" step="0.05" value="1"></div>
+      <div class="row"><span>Knee bend</span><input type="range" id="mKnee" min="0" max="1.8" step="0.05" value="1"></div>
+      <div class="row"><span>Arm swing</span><input type="range" id="mArm" min="0" max="1.8" step="0.05" value="1"></div>
+      <div class="row"><span>Arms down (deg)</span><input type="range" id="mArmLower" min="0" max="90" step="1" value="70"></div>
+      <div class="row"><span>Lean fwd (deg)</span><input type="range" id="mLean" min="-15" max="35" step="1" value="0"></div>
+      <div class="row"><span>Hip height %</span><input type="range" id="mHip" min="-15" max="15" step="0.5" value="0"></div>
+      <div class="row"><span>Sit drop</span><input type="range" id="mSeat" min="0.4" max="1.6" step="0.02" value="1"></div>
+      <div style="font-size:11px;color:#a1a1aa">Arms down: set so the arms hang naturally for your T-pose. Sit drop: raise or lower the hips until the body sits on your chair. Motions play in place.</div>
+    </details>
+    <details open><summary>Diagnose: show what a bone moves</summary>
+      <div class="row"><span>Bone</span><select id="wSel" style="flex:1"></select></div>
+      <div style="font-size:11px;color:#a1a1aa">Red = fully moved by this bone, blue = not moved. Pick "jaw": only the mouth/chin may be red. Pick "eyelid_upper_L": only the small lid shell may be red.</div>
+      <button id="diagBtn">Print bone / mesh report</button>
+      <pre id="diag" style="font-size:10px;white-space:pre-wrap;margin:0;color:#a1a1aa"></pre>
+    </details>
+    <details open><summary>Colours (live)</summary>
+      <div class="row"><span>Eyelid</span><input type="color" id="lidColor2" value="#e8be9e" style="width:44px;height:26px;padding:1px"></div>
+      <div class="row"><span>Lash</span><input type="color" id="lashColor2" value="#1a1414" style="width:44px;height:26px;padding:1px"></div>
+      <label><input type="checkbox" id="lashMatch2" checked> Lashes match skin tone</label>
+    </details>
+    <details><summary>Animation (optional): Rokoko / Mixamo / BVH</summary>
+      <div style="font-size:11px;color:#a1a1aa">Load .fbx, .bvh or .glb animation. Bones are matched by name, then retargeted in the browser. Check the mapping and click Retarget.</div>
+      <input type="file" id="animFile" accept=".fbx,.bvh,.glb,.gltf">
+      <textarea id="mapBox" spellcheck="false" placeholder="our bone : source bone (JSON)"></textarea>
+      <div class="row"><span>Hip position scale</span><input type="number" id="hipScale" step="0.001" value="1" style="width:80px"></div>
+      <div class="row btns"><button id="retargetBtn">Retarget &amp; play</button><button id="pauseBtn">Pause</button><button id="stopBtn">Stop</button></div>
+      <div class="row"><span>Speed</span><input type="range" id="animSpeed" min="0.1" max="2" step="0.05" value="1"></div>
+      <label><input type="checkbox" id="animLoop" checked> Loop</label>
+    </details>
+    <button class="success" id="dlBtn">Download rigged GLB</button>
+    <button id="backBtn">Back to pin editor</button>
+  </div>
+
+  <div id="status">Upload a T-pose .glb to start</div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {TransformControls} from 'three/addons/controls/TransformControls.js';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {FBXLoader} from 'three/addons/loaders/FBXLoader.js';
+import {BVHLoader} from 'three/addons/loaders/BVHLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+
+const $ = id => document.getElementById(id);
+async function poll(url, ms = 1500) {
+  for (;;) {
+    const r = await fetch(url), d = await r.json();
+    if (d.state === 'done') return d;
+    if (d.state === 'error') throw new Error(d.error || 'Server error');
+    if (!r.ok) throw new Error(d.detail || r.statusText);
+    await new Promise(res => setTimeout(res, ms));
+  }
+}
+const status = t => { $('status').innerText = t; };
+
+// ---------------------------------------------------------------- scene
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x16161c);
+const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.01, 200);
+camera.position.set(0, 1.2, 3);
+const renderer = new THREE.WebGLRenderer({antialias: true});
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 1.4));
+const dirLight = new THREE.DirectionalLight(0xffffff, 1.0);
+dirLight.position.set(2, 4, 3);
+scene.add(dirLight);
+scene.add(new THREE.GridHelper(4, 10, 0x444444, 0x222222));
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+const orbit = new OrbitControls(camera, renderer.domElement);
+const gizmo = new TransformControls(camera, renderer.domElement);
+// TransformControls is no longer an Object3D in recent three.js: add its helper instead
+scene.add(gizmo.getHelper ? gizmo.getHelper() : gizmo);
+
+// ---------------------------------------------------------------- pins
+const PIN_NAMES = ['hips','spine','chest','neck','head','eye.L','eye.R','lip.U','lip.D','mouth.L','mouth.R',
+  'shoulder.L','elbow.L','wrist.L','hand.L','shoulder.R','elbow.R','wrist.R','hand.R',
+  'hip.L','knee.L','ankle.L','toe.L','hip.R','knee.R','ankle.R','toe.R'];
+const FACE = new Set(['eye.L','eye.R','lip.U','lip.D','mouth.L','mouth.R']);
+const EDGES = [['hips','spine'],['spine','chest'],['chest','neck'],['neck','head'],
+  ['head','eye.L'],['head','eye.R'],['mouth.L','lip.U'],['lip.U','mouth.R'],['mouth.R','lip.D'],['lip.D','mouth.L'],
+  ['chest','shoulder.L'],['shoulder.L','elbow.L'],['elbow.L','wrist.L'],['wrist.L','hand.L'],
+  ['chest','shoulder.R'],['shoulder.R','elbow.R'],['elbow.R','wrist.R'],['wrist.R','hand.R'],
+  ['hips','hip.L'],['hip.L','knee.L'],['knee.L','ankle.L'],['ankle.L','toe.L'],
+  ['hips','hip.R'],['hip.R','knee.R'],['knee.R','ankle.R'],['ankle.R','toe.R']];
+
+let jobId = null, modelObj = null, riggedObj = null, pins = {}, lines = [], autoPins = null;
+let modelSize = 2, pinRadius = 0.03, selName = null, editMode = true, xrayOn = false;
+let history = [], redoStack = [];
+const lineMat = new THREE.LineBasicMaterial({color: 0x38bdf8, depthTest: false});
+
+PIN_NAMES.forEach(n => { const o = document.createElement('option'); o.value = n; o.textContent = n; $('pinSel').appendChild(o); });
+
+const snapshot = () => { const o = {}; for (const [k, m] of Object.entries(pins)) o[k] = m.position.toArray(); return o; };
+function restore(o) { for (const [k, a] of Object.entries(o)) if (pins[k]) pins[k].position.fromArray(a); updateLines(); showSel(); }
+function pushHistory() { history.push(snapshot()); if (history.length > 100) history.shift(); redoStack.length = 0; }
+function undo() { if (!history.length) return; redoStack.push(snapshot()); restore(history.pop()); }
+function redo() { if (!redoStack.length) return; history.push(snapshot()); restore(redoStack.pop()); }
+
+function updateLines() {
+  lines.forEach(l => { scene.remove(l); l.geometry.dispose(); }); lines = [];
+  EDGES.forEach(([a, b]) => {
+    if (pins[a] && pins[b] && pins[a].visible) {
+      const g = new THREE.BufferGeometry().setFromPoints([pins[a].position, pins[b].position]);
+      const line = new THREE.Line(g, lineMat); line.renderOrder = 998;
+      scene.add(line); lines.push(line);
+    }
+  });
+}
+
+function buildPins(dict) {
+  Object.values(pins).forEach(p => scene.remove(p));
+  pins = {}; gizmo.detach(); selName = null;
+  for (const name of PIN_NAMES) {
+    if (!dict[name]) continue;
+    const m = new THREE.Mesh(
+      new THREE.SphereGeometry(FACE.has(name) ? pinRadius * 0.7 : pinRadius, 16, 16),
+      new THREE.MeshBasicMaterial({color: FACE.has(name) ? 0xfacc15 : (/hand|toe/.test(name) ? 0xfb923c : 0xef4444), depthTest: false}));
+    m.position.fromArray(dict[name]); m.name = name; m.renderOrder = 999;
+    scene.add(m); pins[name] = m;
+  }
+  updateLines();
+  if (pins.hips) select('hips');
+}
+
+function select(name) {
+  if (!pins[name]) return;
+  selName = name; gizmo.attach(pins[name]); $('pinSel').value = name; showSel();
+}
+function showSel() {
+  if (!selName || !pins[selName]) return;
+  const p = pins[selName].position;
+  $('sel').innerText = 'Selected: ' + selName;
+  $('px').value = p.x.toFixed(4); $('py').value = p.y.toFixed(4); $('pz').value = p.z.toFixed(4);
+}
+const partner = n => n.endsWith('.L') ? n.slice(0, -2) + '.R' : n.endsWith('.R') ? n.slice(0, -2) + '.L' : null;
+function mirrorFrom(p) {
+  if (!$('sym').checked || !p) return;
+  const q = pins[partner(p.name)]; if (!q) return;
+  const cx = pins.hips ? pins.hips.position.x : 0;
+  q.position.set(2 * cx - p.position.x, p.position.y, p.position.z);
+}
+
+gizmo.addEventListener('dragging-changed', e => { orbit.enabled = !e.value; if (e.value) pushHistory(); });
+gizmo.addEventListener('objectChange', () => { mirrorFrom(gizmo.object); updateLines(); showSel(); });
+$('pinSel').onchange = e => select(e.target.value);
+['px','py','pz'].forEach(id => $(id).onchange = () => {
+  if (!selName) return; pushHistory();
+  pins[selName].position.set(parseFloat($('px').value), parseFloat($('py').value), parseFloat($('pz').value));
+  mirrorFrom(pins[selName]); updateLines();
+});
+$('depth').oninput = e => { $('depthVal').innerText = Math.round(e.target.value * 100) + '%'; };
+$('undoBtn').onclick = undo; $('redoBtn').onclick = redo;
+addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey) || e.target.tagName === 'INPUT') return;
+  if (e.key === 'z') { e.preventDefault(); undo(); }
+  if (e.key === 'y') { e.preventDefault(); redo(); }
+});
+$('resetAuto').onclick = () => { if (autoPins) { pushHistory(); restore(autoPins); } };
+$('tmplBtn').onclick = () => { if (modelObj) { pushHistory(); buildPins(templatePins()); } };
+
+function templatePins() {
+  const bb = new THREE.Box3().setFromObject(modelObj);
+  const c = bb.getCenter(new THREE.Vector3()), s = bb.getSize(new THREE.Vector3());
+  const H = s.y, base = bb.min.y, half = s.x / 2, zf = c.z;
+  const P = (x, yf, z = zf) => [c.x + x, base + H * yf, z];
+  const d = {
+    hips: P(0, .52), spine: P(0, .60), chest: P(0, .69), neck: P(0, .80), head: P(0, .86),
+    'eye.L': P(.05 * H, .93, zf + .04 * H), 'eye.R': P(-.05 * H, .93, zf + .04 * H),
+    'lip.U': P(0, .892, zf + .05 * H), 'lip.D': P(0, .876, zf + .05 * H),
+    'mouth.L': P(.028 * H, .884, zf + .045 * H), 'mouth.R': P(-.028 * H, .884, zf + .045 * H),
+  };
+  for (const [s2, sg] of [['L', 1], ['R', -1]]) {
+    d['shoulder.' + s2] = P(sg * half * .22, .82); d['elbow.' + s2] = P(sg * half * .52, .82);
+    d['wrist.' + s2] = P(sg * half * .82, .82); d['hand.' + s2] = P(sg * half * .96, .82);
+    d['hip.' + s2] = P(sg * .05 * H, .52); d['knee.' + s2] = P(sg * .055 * H, .28);
+    d['ankle.' + s2] = P(sg * .055 * H, .05); d['toe.' + s2] = P(sg * .055 * H, .02, zf + .12 * H);
+  }
+  return d;
+}
+
+$('savePins').onclick = () => {
+  const blob = new Blob([JSON.stringify(Object.fromEntries(Object.entries(snapshot())), null, 1)], {type: 'application/json'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'pins.json'; a.click();
+};
+$('loadPinsBtn').onclick = () => $('loadPins').click();
+$('loadPins').onchange = async e => {
+  const f = e.target.files[0]; if (!f || !modelObj) return;
+  pushHistory(); buildPins(JSON.parse(await f.text())); status('Pins loaded.');
+};
+
+// ---------------------------------------------------------------- picking / click-to-place
+const raycaster = new THREE.Raycaster(), mouse = new THREE.Vector2();
+let downX = 0, downY = 0;
+const dom = renderer.domElement;
+const setRay = e => { mouse.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); raycaster.setFromCamera(mouse, camera); };
+dom.addEventListener('pointerdown', e => { downX = e.clientX; downY = e.clientY; });
+dom.addEventListener('pointerup', e => {
+  if (Math.hypot(e.clientX - downX, e.clientY - downY) > 4 || gizmo.dragging || !editMode) return;
+  setRay(e);
+  if ($('clickPlace').checked && modelObj && selName) { placePin(); return; }
+  const hits = raycaster.intersectObjects(Object.values(pins).filter(p => p.visible));
+  if (hits.length) select(hits[0].object.name);
+});
+
+function placePin() {
+  const hits = raycaster.intersectObject(modelObj, true);
+  if (!hits.length) { status('Click on the model surface.'); return; }
+  const first = hits[0].point.clone(), dir = raycaster.ray.direction.clone();
+  const r2 = new THREE.Raycaster(first.clone().addScaledVector(dir, modelSize * 1e-4), dir);
+  const h2 = r2.intersectObject(modelObj, true);
+  const thick = h2.length ? h2[0].distance : modelSize * 0.02;
+  let frac = parseFloat($('depth').value);
+  if (FACE.has(selName)) frac *= 0.25;
+  pushHistory();
+  pins[selName].position.copy(first.addScaledVector(dir, thick * frac));
+  mirrorFrom(pins[selName]); updateLines(); showSel();
+  if ($('autoNext').checked) {
+    for (let i = PIN_NAMES.indexOf(selName) + 1; i < PIN_NAMES.length; i++) if (pins[PIN_NAMES[i]]) { select(PIN_NAMES[i]); break; }
+  }
+}
+
+// ---------------------------------------------------------------- upload
+$('lidScale').oninput = e => { $('lidScaleVal').innerText = (+e.target.value).toFixed(2); };
+$('lidFwd').oninput = e => { $('lidFwdVal').innerText = (+e.target.value).toFixed(2); };
+$('lidWidth').oninput = e => { $('lidWidthVal').innerText = (+e.target.value).toFixed(2); };
+$('jawRange').oninput = e => { $('jawRangeVal').innerText = (+e.target.value).toFixed(2); };
+
+$('file').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  status('Inspecting GLB and running AI detection (10-40 s)...');
+  try {
+    const fd = new FormData(); fd.append('file', f);
+    const res = await fetch('api/upload', {method: 'POST', body: fd});
+    const up = await res.json();
+    if (!res.ok) { status('Error: ' + (up.detail || up.error || res.statusText)); return; }
+    jobId = up.job;
+    status('Waiting for the server (a few seconds to a minute)...');
+    const data = (await poll('api/analysis/' + jobId)).result;
+
+    if (modelObj) scene.remove(modelObj);
+    if (riggedObj) { scene.remove(riggedObj); riggedObj = null; }
+    leaveTest();
+
+    const ins = data.inspection || {};
+    const box = $('inspectBox'); box.style.display = 'block';
+    box.innerHTML = `<strong>GLB inspection</strong><br>Meshes: ${ins.mesh_count || 1} | Separate eyes: ${(ins.separate_eye_meshes || []).length}<br>` +
+      `Blink keys: ${(ins.has_blink_shapekeys || []).length} | Lid bones: ${(ins.has_eyelid_bones || []).length}<br>Auto mode: <strong>${ins.recommended_mode || 'procedural_lids'}</strong>`;
+    const det = data.detect || {};
+    const wb = $('detectBox');
+    if (!det.pose || !det.face) {
+      wb.style.display = 'block';
+      wb.innerHTML = `AI could not read ${!det.pose ? 'the body' : ''}${!det.pose && !det.face ? ' and ' : ''}${!det.face ? 'the face' : ''} of this character, so a proportional template was used there. ` +
+        `Fix the pins by hand: pick a pin, then use "Click-to-place" or drag it.`;
+    } else wb.style.display = 'none';
+    if (data.skin) { $('lidColor').value = data.skin; $('lidColor2').value = data.skin; }
+
+    const gltf = await new GLTFLoader().loadAsync('api/model/' + jobId);
+    modelObj = gltf.scene; scene.add(modelObj);
+    modelObj.traverse(o => { if (o.isMesh) [].concat(o.material).forEach(m => { m.side = THREE.DoubleSide; }); });
+    const bb = new THREE.Box3().setFromObject(modelObj);
+    const c = bb.getCenter(new THREE.Vector3()), s = bb.getSize(new THREE.Vector3());
+    modelSize = s.length(); pinRadius = modelSize * 0.012;
+    orbit.target.copy(c); camera.position.set(c.x, c.y, c.z + modelSize * 1.4);
+    autoPins = data.pins; history = []; redoStack = [];
+    buildPins(data.pins);
+    $('rigBtn').disabled = false;
+    status('Yellow = face, orange = hands/feet, red = body. Drag spheres, type XYZ, or click-to-place.');
+  } catch (err) { status('Upload error: ' + err.message); }
+};
+
+$('xray').onclick = () => {
+  xrayOn = !xrayOn;
+  [modelObj, riggedObj].forEach(root => root && root.traverse(o => {
+    if (o.isMesh) [].concat(o.material).forEach(m => { m.transparent = xrayOn; m.opacity = xrayOn ? 0.35 : 1.0; });
+  }));
+};
+
+// ---------------------------------------------------------------- rigging
+let rigBones = {}, restQ = {}, morphMeshes = [], skinned = [], lidMats = [], lashMats = [];
+let mixer = null, currentAction = null, pending = null, paused = false;
+let colorsDirty = false, rigInfo = {R: 0.02, mw: 0.05, gap: 0.01}, restP = {};
+const face = {blink: 0, winkL: 0, winkR: 0, mouth: 0, lipU: 0, lipD: 0, lipClose: 0, lookX: 0, lookY: 0, morph: {}};
+let autoBlink = false, autoTalk = false, tClock = 0;
+const clock = new THREE.Clock();
+
+async function doRig(silent) {
+  const outPins = {};
+  for (const [k, m] of Object.entries(pins)) outPins[k] = m.position.toArray();
+  const pe = n => pins[n].position;
+  const R = pe('eye.L').distanceTo(pe('eye.R')) * 0.35 * (+$('lidScale').value);
+  const mw = pe('mouth.L').distanceTo(pe('mouth.R')), gap = pe('lip.U').distanceTo(pe('lip.D'));
+  const res = await fetch('api/rig/' + jobId, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      pins: outPins, blink_mode: $('blinkMode').value,
+      lid_color: $('lidColor').value,
+      lash_color: $('lashMatch').checked ? null : $('lashColor').value,
+      lid_scale: +$('lidScale').value, lid_forward: +$('lidFwd').value,
+      lip_weights: $('jawW').checked, lip_extent: +$('jawRange').value, lid_radius: R, lid_width: +$('lidWidth').value,
+    })
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.detail || data.error || res.statusText);
+  await poll('api/rig/' + jobId);
+  rigInfo = {R, mw, gap}; colorsDirty = false;
+  if (!silent) await loadRigged();
+}
+
+$('rigBtn').onclick = async () => {
+  status('Rigging in Blender (30-90 s)...');
+  $('rigBtn').disabled = true;
+  try { await doRig(false); } catch (err) { status('Rig error: ' + err.message); }
+  $('rigBtn').disabled = false;
+};
+
+async function loadRigged() {
+  const gltf = await new GLTFLoader().loadAsync('api/download/' + jobId + '?t=' + Date.now());
+  if (riggedObj) scene.remove(riggedObj);
+  riggedObj = gltf.scene; scene.add(riggedObj);
+  rigBones = {}; restQ = {}; restP = {}; morphMeshes = []; skinned = []; lidMats = []; lashMats = [];
+  riggedObj.traverse(o => {
+    if (o.isBone) { rigBones[o.name] = o; restQ[o.name] = o.quaternion.clone(); restP[o.name] = o.position.clone(); }
+    if (o.isSkinnedMesh) skinned.push(o);
+    if (o.isMesh) {
+      if (o.morphTargetInfluences && o.morphTargetInfluences.length) morphMeshes.push(o);
+      [].concat(o.material).forEach(m => {
+        if (m.name === 'EyelidSkinMat') lidMats.push(m);
+        if (m.name === 'EyelashMat') lashMats.push(m);
+      });
+    }
+  });
+  if (modelObj && !xrayOn) {     // copy transparency settings from the original model (hair / ear cards)
+    const src = {};
+    modelObj.traverse(o => { if (o.isMesh) [].concat(o.material).forEach(m => { src[m.name] = m; }); });
+    riggedObj.traverse(o => { if (o.isMesh) [].concat(o.material).forEach(m => {
+      const s0 = src[m.name] || src[m.name.replace(/\.\d{3}$/, '')];
+      if (s0) { m.transparent = s0.transparent; m.alphaTest = s0.alphaTest; m.opacity = s0.opacity; m.depthWrite = s0.depthWrite; m.needsUpdate = true; }
+    }); });
+  }
+  mixer = new THREE.AnimationMixer(riggedObj); currentAction = null; pending = null;
+  $('lidColor2').value = $('lidColor').value; $('lashColor2').value = $('lashColor').value; $('lashMatch2').checked = $('lashMatch').checked;
+  measureRig();
+  buildMorphSliders();
+  $('wSel').innerHTML = '<option value="">(off)</option>' + Object.keys(rigBones).map(n => `<option value="${n}">${n}</option>`).join('');
+  $('diag').innerText = '';
+  if (modelObj) modelObj.visible = false;
+  Object.values(pins).forEach(p => p.visible = false); gizmo.detach(); updateLines();
+  editMode = false;
+  $('editPanel').style.display = 'none'; $('testPanel').style.display = 'flex';
+  const missing = ['lip_lower', 'hips'].filter(n => !rigBones[n]);
+  status(missing.length ? 'Rig loaded but bones missing: ' + missing.join(', ') : 'Rig ready. Use the sliders, try an animation, or download.');
+}
+
+function leaveTest() {
+  autoBlink = autoTalk = false; editMode = true; motion.name = 'none'; motion.dirty = false; $('motionSel').value = 'none';
+  if (mixer) mixer.stopAllAction();
+  if (riggedObj) { scene.remove(riggedObj); riggedObj = null; }
+  if (modelObj) modelObj.visible = true;
+  Object.values(pins).forEach(p => p.visible = true); updateLines();
+  $('testPanel').style.display = 'none'; $('editPanel').style.display = 'flex';
+}
+$('backBtn').onclick = () => { leaveTest(); status('Adjust pins or settings and re-rig.'); };
+
+$('dlBtn').onclick = async () => {
+  try {
+    if (colorsDirty) { status('Baking new colours into the file...'); await doRig(true); }
+    window.location.href = 'api/download/' + jobId;
+    status('Downloading rigged_character.glb');
+  } catch (err) { status('Rig error: ' + err.message); }
+};
+
+// ---------------------------------------------------------------- face controls
+const BLINK_RE = /blink|eye_?close|eyes?_?closed|eyelid|wink/i;
+const MOUTH_RE = /jaw_?open|mouth_?open|viseme_aa|v_aa/i;
+const AX = new THREE.Vector3(1, 0, 0), AY = new THREE.Vector3(0, 1, 0);
+
+// Rotate a bone about WORLD axes, whatever its local bone roll is.
+function rotateBone(name, pairs) {
+  const b = rigBones[name]; if (!b || !b.parent) return;
+  const pq = new THREE.Quaternion(); b.parent.getWorldQuaternion(pq);
+  const Rw = new THREE.Quaternion();
+  for (const [axis, ang] of pairs) Rw.premultiply(new THREE.Quaternion().setFromAxisAngle(axis, ang));
+  b.quaternion.copy(pq.clone().invert().multiply(Rw).multiply(pq).multiply(restQ[name]));
+}
+
+// Translate a bone in WORLD space (independent of bone roll)
+function moveBone(name, dx, dy, dz) {
+  const b = rigBones[name]; if (!b || !b.parent || !restP[name]) return;
+  const pq = new THREE.Quaternion(), ps = new THREE.Vector3();
+  b.parent.getWorldQuaternion(pq); b.parent.getWorldScale(ps);
+  const v = new THREE.Vector3(dx, dy, dz).applyQuaternion(pq.invert()).divide(ps);
+  b.position.copy(restP[name]).add(v);
+}
+
+function applyFace() {
+  if (!riggedObj) return;
+  const bl = Math.max(face.blink, face.winkL), br = Math.max(face.blink, face.winkR);
+  if (rigBones.eyelid_lower_L) {            // weighted lids: skin slides, bones translate
+    const R = rigInfo.R;
+    moveBone('eyelid_upper_L', 0, -R * bl, 0); moveBone('eyelid_lower_L', 0, R * bl * 0.9, 0);
+    moveBone('eyelid_upper_R', 0, -R * br, 0); moveBone('eyelid_lower_R', 0, R * br * 0.9, 0);
+  } else {                                  // dome lids: bones rotate
+    rotateBone('eyelid_upper_L', [[AX, bl * 1.15]]);
+    rotateBone('eyelid_upper_R', [[AX, br * 1.15]]);
+  }
+  const down = Math.max(face.mouth, face.lipD), upv = Math.max(face.mouth * 0.25, face.lipU);
+  const cl = face.lipClose * rigInfo.gap * 0.55;      // lips meet in the middle
+  moveBone('lip_lower', 0, -rigInfo.mw * 0.45 * down + cl, 0);
+  moveBone('lip_upper', 0, rigInfo.mw * 0.12 * upv - cl, 0);
+  const look = [[AY, face.lookX * 0.45], [AX, -face.lookY * 0.35]];
+  rotateBone('eye_L', look); rotateBone('eye_R', look);
+  morphMeshes.forEach(m => {
+    for (const [name, idx] of Object.entries(m.morphTargetDictionary || {})) {
+      if (BLINK_RE.test(name)) m.morphTargetInfluences[idx] = /left/i.test(name) ? bl : /right/i.test(name) ? br : face.blink;
+      else if (MOUTH_RE.test(name)) m.morphTargetInfluences[idx] = face.mouth;
+      else if (name in face.morph) m.morphTargetInfluences[idx] = face.morph[name];
+    }
+  });
+}
+
+function buildMorphSliders() {
+  const box = $('morphBox'); box.innerHTML = ''; face.morph = {};
+  const names = new Set();
+  morphMeshes.forEach(m => Object.keys(m.morphTargetDictionary || {}).forEach(n => {
+    if (!BLINK_RE.test(n) && !MOUTH_RE.test(n)) names.add(n);
+  }));
+  names.forEach(n => {
+    face.morph[n] = 0;
+    const row = document.createElement('div'); row.className = 'row';
+    row.innerHTML = `<span style="width:110px;overflow:hidden;text-overflow:ellipsis">${n.replace(/</g, '&lt;')}</span><input type="range" min="0" max="1" step="0.01" value="0">`;
+    row.querySelector('input').oninput = ev => { face.morph[n] = +ev.target.value; };
+    box.appendChild(row);
+  });
+  $('morphDetails').style.display = names.size ? 'block' : 'none';
+}
+
+const bind = (id, key, stopAuto) => $(id).oninput = e => {
+  face[key] = +e.target.value;
+  if (stopAuto === 'blink') { autoBlink = false; $('autoBlinkBtn').innerText = 'Auto-blink: OFF'; }
+  if (stopAuto === 'talk') { autoTalk = false; $('autoTalkBtn').innerText = 'Auto-talk: OFF'; }
+};
+bind('blinkSlider', 'blink', 'blink'); bind('winkL', 'winkL'); bind('winkR', 'winkR');
+bind('talkSlider', 'mouth', 'talk'); bind('lipU', 'lipU'); bind('lipClose', 'lipClose'); bind('lipD', 'lipD'); bind('lookX', 'lookX'); bind('lookY', 'lookY');
+$('autoBlinkBtn').onclick = () => { autoBlink = !autoBlink; $('autoBlinkBtn').innerText = 'Auto-blink: ' + (autoBlink ? 'ON' : 'OFF'); };
+$('autoTalkBtn').onclick = () => { autoTalk = !autoTalk; $('autoTalkBtn').innerText = 'Auto-talk: ' + (autoTalk ? 'ON' : 'OFF'); };
+
+// live colours (also baked into the GLB on download)
+function applyColors() {
+  const lid = $('lidColor2').value, lash = $('lashMatch2').checked ? lid : $('lashColor2').value;
+  lidMats.forEach(m => m.color.set(lid)); lashMats.forEach(m => m.color.set(lash));
+  $('lidColor').value = lid; $('lashColor').value = $('lashColor2').value; $('lashMatch').checked = $('lashMatch2').checked;
+  colorsDirty = true;
+}
+['lidColor2', 'lashColor2', 'lashMatch2'].forEach(id => $(id).oninput = applyColors);
+
+// ---------------------------------------------------------------- animation (Rokoko / Mixamo / BVH)
+const BASES = {hips:'hips', hip:'hips', pelvis:'hips', spine:'spine', spine1:'chest', chest:'chest', neck:'neck', neck1:'neck', head:'head',
+  arm:'upperarm', upperarm:'upperarm', uparm:'upperarm', forearm:'forearm', lowerarm:'forearm', hand:'hand',
+  upleg:'thigh', upperleg:'thigh', thigh:'thigh', leg:'shin', lowerleg:'shin', calf:'shin', shin:'shin', foot:'foot'};
+const SIDED = new Set(['upperarm', 'forearm', 'hand', 'thigh', 'shin', 'foot']);
+
+function roleOf(name) {
+  const clean = name.replace(/^.*[:|]/, '').replace(/([a-z0-9])([A-Z])/g, '$1_$2');
+  const tokens = clean.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  let side = null; const core = [];
+  for (const t of tokens) {
+    if (t === 'left' || t === 'l') side = 'L';
+    else if (t === 'right' || t === 'r') side = 'R';
+    else if (!['mixamorig', 'bip01', 'bip', 'rig', 'def', 'mch', 'org'].includes(t)) core.push(t);
+  }
+  const c = core.join('');
+  let base = BASES[c]; if (!base) return null;
+  if (c === 'hip' && side) base = 'thigh';          // BVH "LeftHip" is the thigh joint
+  if (SIDED.has(base)) return side ? base + '_' + side : null;
+  return side ? null : base;
+}
+
+function autoMap(srcNames) {
+  const srcByRole = {};
+  srcNames.forEach(n => { const r = roleOf(n); if (r && !(r in srcByRole)) srcByRole[r] = n; });
+  const map = {};
+  Object.keys(rigBones).forEach(our => { if (srcByRole[our]) map[our] = srcByRole[our]; });
+  return map;
+}
+
+$('animFile').onchange = async e => {
+  const f = e.target.files[0]; if (!f || !riggedObj) return;
+  status('Loading animation...');
+  try {
+    const url = URL.createObjectURL(f), ext = f.name.split('.').pop().toLowerCase();
+    let clip, root;
+    if (ext === 'fbx') { root = await new FBXLoader().loadAsync(url); clip = root.animations[0]; }
+    else if (ext === 'bvh') { const r = await new BVHLoader().loadAsync(url); clip = r.clip; root = r.skeleton.bones[0]; }
+    else { const g = await new GLTFLoader().loadAsync(url); clip = g.animations[0]; root = g.scene; }
+    URL.revokeObjectURL(url);
+    if (!clip) throw new Error('No animation clip found in this file.');
+    const srcBones = []; root.updateMatrixWorld(true); root.traverse(o => { if (o.isBone) srcBones.push(o); });
+    if (!srcBones.length) throw new Error('No skeleton found in this file.');
+    pending = {clip, srcBones};
+    const map = autoMap(srcBones.map(b => b.name));
+    $('mapBox').value = JSON.stringify(map, null, 1);
+    const hipsSrc = srcBones.find(b => b.name === map.hips);
+    if (hipsSrc && rigBones.hips) {
+      const v = new THREE.Vector3(); riggedObj.updateMatrixWorld(true);
+      const ty = rigBones.hips.getWorldPosition(v).y, sy = hipsSrc.getWorldPosition(new THREE.Vector3()).y;
+      $('hipScale').value = sy > 1e-6 ? (ty / sy).toFixed(4) : 1;
+    }
+    status(`Mapped ${Object.keys(map).length} bones automatically. Check the mapping, then click Retarget & play.`);
+  } catch (err) { status('Animation error: ' + err.message); }
+};
+
+$('retargetBtn').onclick = () => {
+  try {
+    if (!pending || !skinned.length) throw new Error('Load an animation file first.');
+    const names = JSON.parse($('mapBox').value);
+    if (!names.hips) throw new Error('"hips" is not mapped. Add it in the mapping box.');
+    skinned.forEach(m => m.skeleton.pose()); riggedObj.updateMatrixWorld(true);
+    const srcSkel = new THREE.Skeleton(pending.srcBones);
+    const clip2 = SkeletonUtils.retargetClip(skinned[0], srcSkel, pending.clip, {names, hip: names.hips, useFirstFramePosition: true, fps: 30});
+    const k = parseFloat($('hipScale').value) || 1;
+    clip2.tracks.forEach(t => { if (t.name.endsWith('.position')) t.values = t.values.map(x => x * k); });
+    $('motionSel').value = 'none'; motion.name = 'none';
+    if (currentAction) currentAction.stop();
+    currentAction = mixer.clipAction(clip2);
+    currentAction.setLoop($('animLoop').checked ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
+    currentAction.clampWhenFinished = true; currentAction.play();
+    mixer.timeScale = +$('animSpeed').value; paused = false; $('pauseBtn').innerText = 'Pause';
+    status('Playing. If the hips float or sink, change "Hip position scale" and retarget again.');
+  } catch (err) { status('Retarget error: ' + err.message); }
+};
+$('pauseBtn').onclick = () => { if (!mixer) return; paused = !paused; mixer.timeScale = paused ? 0 : +$('animSpeed').value; $('pauseBtn').innerText = paused ? 'Resume' : 'Pause'; };
+$('stopBtn').onclick = () => { if (!mixer) return; mixer.stopAllAction(); skinned.forEach(m => m.skeleton.pose()); Object.keys(restQ).forEach(n => rigBones[n].quaternion.copy(restQ[n])); currentAction = null; };
+$('animSpeed').oninput = e => { if (mixer && !paused) mixer.timeScale = +e.target.value; };
+
+
+// ---------------------------------------------------------------- built-in motions
+const AZ = new THREE.Vector3(0, 0, 1), D2R = Math.PI / 180;
+const BODY_ORDER = ['hips','spine','chest','neck','head','thigh_L','shin_L','foot_L','thigh_R','shin_R','foot_R',
+  'upperarm_L','forearm_L','hand_L','upperarm_R','forearm_R','hand_R'];
+const motion = {name: 'none', t: 0, dirty: false};
+const mp = {speed: 1, stride: 1, knee: 1, arm: 1, armLower: 70, lean: 0, hip: 0, seat: 1};
+let rigH = 1.8, thighLen = 0.45;
+const FREQ = {idle: 0.25, walk: 0.9, run: 1.4, wave: 1.0, jump: 0.7, sit: 0.2};
+[['mSpeed','speed'],['mStride','stride'],['mKnee','knee'],['mArm','arm'],['mArmLower','armLower'],['mLean','lean'],['mHip','hip'],['mSeat','seat']]
+  .forEach(([id, k]) => { $(id).oninput = e => { mp[k] = +e.target.value; }; });
+$('motionSel').onchange = e => {
+  motion.name = e.target.value; motion.t = 0;
+  if (motion.name !== 'none' && mixer) { mixer.stopAllAction(); currentAction = null; }
+};
+
+function measureRig() {
+  riggedObj.updateMatrixWorld(true);
+  rigH = Math.max(new THREE.Box3().setFromObject(riggedObj).getSize(new THREE.Vector3()).y, 0.1);
+  if (rigBones.thigh_L && rigBones.shin_L) {
+    thighLen = rigBones.thigh_L.getWorldPosition(new THREE.Vector3()).distanceTo(rigBones.shin_L.getWorldPosition(new THREE.Vector3()));
+  }
+}
+
+function applyMotion(dt) {
+  if (motion.name === 'none') {
+    if (motion.dirty) { BODY_ORDER.forEach(n => { rotateBone(n, []); }); moveBone('hips', 0, 0, 0); motion.dirty = false; }
+    return;
+  }
+  motion.dirty = true; motion.t += dt * mp.speed;
+  const p = motion.t * 2 * Math.PI * (FREQ[motion.name] || 1);
+  const lean = mp.lean * D2R, low = mp.armLower * D2R;
+  const r = {}; let hipY = mp.hip / 100 * rigH;
+  const lowL = [AZ, -low], lowR = [AZ, low];
+  r.upperarm_L = [lowL]; r.upperarm_R = [lowR];
+  r.spine = [[AX, lean * 0.6]]; r.chest = [[AX, lean * 0.4]];
+  const sL = Math.sin(p), sR = Math.sin(p + Math.PI);
+
+  if (motion.name === 'idle') {
+    r.chest = [[AX, lean * 0.4 + Math.sin(p * 4) * 0.015]];
+    r.head = [[AY, Math.sin(p * 2) * 0.12]];
+    r.forearm_L = [[AX, -0.12]]; r.forearm_R = [[AX, -0.12]];
+    hipY += Math.sin(p * 4) * rigH * 0.003;
+  } else if (motion.name === 'walk' || motion.name === 'run') {
+    const run = motion.name === 'run';
+    const sw = (run ? 0.85 : 0.5) * mp.stride, kn = (run ? 1.4 : 0.9) * mp.knee, ar = (run ? 0.9 : 0.5) * mp.arm;
+    const kL = Math.max(0, Math.cos(p)) * kn, kR = Math.max(0, Math.cos(p + Math.PI)) * kn;
+    r.thigh_L = [[AX, -sL * sw]]; r.thigh_R = [[AX, -sR * sw]];
+    r.shin_L = [[AX, kL]]; r.shin_R = [[AX, kR]];
+    r.foot_L = [[AX, 0.7 * (sL * sw - kL)]]; r.foot_R = [[AX, 0.7 * (sR * sw - kR)]];
+    r.upperarm_L = [lowL, [AX, sL * ar]]; r.upperarm_R = [lowR, [AX, sR * ar]];
+    const bend = run ? 1.3 * mp.arm : 0.25 * mp.arm;
+    r.forearm_L = [[AX, -(bend + 0.2 * Math.max(0, -sL) * mp.arm)]];
+    r.forearm_R = [[AX, -(bend + 0.2 * Math.max(0, -sR) * mp.arm)]];
+    r.hips = [[AY, sL * 0.12 * mp.stride]];
+    r.spine = [[AY, -sL * 0.15 * mp.stride], [AX, lean * 0.6 + (run ? 0.12 : 0.03)]];
+    r.chest = [[AX, lean * 0.4 + (run ? 0.06 : 0.01)]];
+    hipY += Math.cos(2 * p) * rigH * (run ? 0.03 : 0.012) * mp.stride;
+  } else if (motion.name === 'sit') {
+    hipY += -thighLen * mp.seat;
+    r.thigh_L = [[AX, -Math.PI / 2]]; r.thigh_R = [[AX, -Math.PI / 2]];
+    r.shin_L = [[AX, Math.PI / 2]]; r.shin_R = [[AX, Math.PI / 2]];
+    r.upperarm_L = [lowL, [AX, -0.25]]; r.upperarm_R = [lowR, [AX, -0.25]];
+    r.forearm_L = [[AX, -1.0]]; r.forearm_R = [[AX, -1.0]];
+    r.chest = [[AX, lean * 0.4 + Math.sin(p * 4) * 0.01]];
+  } else if (motion.name === 'wave') {
+    r.forearm_L = [[AX, -0.2]];
+    r.upperarm_R = [[AZ, -0.4]];
+    r.forearm_R = [[AZ, -(Math.PI / 2) * 0.9 + Math.sin(p * 3) * 0.45 * mp.stride]];
+    r.hand_R = [[AZ, Math.sin(p * 3 + 1) * 0.2]];
+    r.head = [[AY, -0.15]];
+  } else if (motion.name === 'jump') {
+    const air = Math.max(0, Math.sin(p)), cr = Math.max(0, -Math.sin(p)) * 0.8;
+    hipY += rigH * 0.2 * air * mp.stride - rigH * 0.07 * cr;
+    r.thigh_L = [[AX, -cr * 1.0 * mp.knee - air * 0.3]]; r.thigh_R = r.thigh_L;
+    r.shin_L = [[AX, cr * 1.8 * mp.knee + air * 0.6]]; r.shin_R = r.shin_L;
+    r.foot_L = [[AX, 0.7 * (cr * 1.0 * mp.knee - cr * 1.8 * mp.knee)]]; r.foot_R = r.foot_L;
+    r.upperarm_L = [lowL, [AX, -air * 1.6 * mp.arm + cr * 0.6]]; r.upperarm_R = [lowR, [AX, -air * 1.6 * mp.arm + cr * 0.6]];
+    r.spine = [[AX, lean * 0.6 + cr * 0.25]];
+  }
+  moveBone('hips', 0, hipY, 0);
+  BODY_ORDER.forEach(n => rotateBone(n, r[n] || []));
+}
+
+// ---------------------------------------------------------------- diagnostics
+function showWeights(boneName) {
+  skinned.forEach(m => {
+    if (!m.userData.origMat) m.userData.origMat = m.material;
+    const orig = m.userData.origMat;
+    if (!boneName) { m.material = orig; return; }
+    const idx = m.skeleton.bones.findIndex(b => b.name === boneName);
+    const si = m.geometry.attributes.skinIndex, sw = m.geometry.attributes.skinWeight;
+    const n = si.count, col = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      let w = 0;
+      for (let k = 0; k < 4; k++) if (si.getComponent(i, k) === idx) w += sw.getComponent(i, k);
+      col[i * 3] = Math.min(1, w * 2); col[i * 3 + 1] = w < 0.5 ? w * 2 : (1 - w) * 2; col[i * 3 + 2] = Math.max(0, 1 - w * 2);
+    }
+    m.geometry.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const mat = new THREE.MeshBasicMaterial({vertexColors: true});
+    m.material = Array.isArray(orig) ? orig.map(() => mat) : mat;
+  });
+}
+$('wSel').onchange = e => showWeights(e.target.value || null);
+$('diagBtn').onclick = () => {
+  const lines = [], count = {};
+  riggedObj.traverse(o => {
+    if (o.isMesh) lines.push(`${o.isSkinnedMesh ? 'SKINNED' : 'plain  '} ${o.name} verts=${o.geometry.attributes.position.count}`);
+    if (o.isSkinnedMesh) {
+      const si = o.geometry.attributes.skinIndex, sw = o.geometry.attributes.skinWeight;
+      for (let i = 0; i < si.count; i++) for (let k = 0; k < 4; k++) if (sw.getComponent(i, k) > 0.3) {
+        const bn = o.skeleton.bones[si.getComponent(i, k)].name; count[bn] = (count[bn] || 0) + 1;
+      }
+    }
+  });
+  lines.push('--- vertices with weight > 0.3, per bone ---');
+  Object.keys(rigBones).forEach(n => lines.push(`${n}: ${count[n] || 0}`));
+  $('diag').innerText = lines.join('\n');
+};
+
+// ---------------------------------------------------------------- loop
+(function anim() {
+  requestAnimationFrame(anim);
+  const dt = Math.min(clock.getDelta(), 0.1);
+  tClock += dt * 2.4;
+  if (riggedObj) {
+    if (mixer) mixer.update(dt);
+    applyMotion(dt);
+    if (autoBlink) { face.blink = Math.pow(Math.max(0, Math.sin(tClock * 1.4)), 14); $('blinkSlider').value = face.blink.toFixed(2); }
+    if (autoTalk) { face.mouth = (Math.sin(tClock * 5.0) * 0.5 + 0.5) * 0.85; $('talkSlider').value = face.mouth.toFixed(2); }
+    applyFace();
+  }
+  orbit.update();
+  renderer.render(scene, camera);
+})();
+</script></body></html>
