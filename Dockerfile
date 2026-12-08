@@ -2,7 +2,7 @@ FROM python:3.11-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     wget curl xz-utils ca-certificates \
-    libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libgl1 libegl1 libxext6 libglib2.0-0 \
+    libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libgl1 libegl1 libgles2 libxext6 libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
 # Newest Blender 4.2 LTS release
