@@ -104,6 +104,20 @@ label{font-size:12px;color:#d4d4d8}
       <button id="diagBtn">Print bone / mesh report</button>
       <pre id="diag" style="font-size:10px;white-space:pre-wrap;margin:0;color:#a1a1aa"></pre>
     </details>
+    <details open><summary>Scene (background / light)</summary>
+      <div class="row"><span>Background</span>
+        <select id="bgPreset" style="flex:1">
+          <option value="#d9dce3">Light grey</option>
+          <option value="#ffffff">White</option>
+          <option value="#9ec5e8">Sky blue</option>
+          <option value="#7fbf7f">Green screen</option>
+          <option value="#16161c">Dark</option>
+        </select>
+        <input type="color" id="bgCustom" value="#d9dce3" style="width:44px;height:26px;padding:1px">
+      </div>
+      <div class="row"><span>Brightness</span><input type="range" id="lightInt" min="0.5" max="4" step="0.1" value="2" style="flex:1"></div>
+      <label><input type="checkbox" id="gridToggle" checked> Show grid</label>
+    </details>
     <details open><summary>Colours (live)</summary>
       <div class="row"><span>Eyelid</span><input type="color" id="lidColor2" value="#e8be9e" style="width:44px;height:26px;padding:1px"></div>
       <div class="row"><span>Lash</span><input type="color" id="lashColor2" value="#1a1414" style="width:44px;height:26px;padding:1px"></div>
@@ -158,7 +172,17 @@ scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 1.4));
 const dirLight = new THREE.DirectionalLight(0xffffff, 1.0);
 dirLight.position.set(2, 4, 3);
 scene.add(dirLight);
-scene.add(new THREE.GridHelper(4, 10, 0x444444, 0x222222));
+const grid = new THREE.GridHelper(4, 10, 0x888888, 0xaaaaaa);
+scene.add(grid);
+// ---- background / light controls
+const hemiLight = scene.children.find(o => o.isHemisphereLight);
+const setBg = c => { scene.background = new THREE.Color(c); $('bgCustom').value = c; };
+const setLight = v => { hemiLight.intensity = 0.7 * v; dirLight.intensity = 0.5 * v; };
+$('bgPreset').onchange = e => setBg(e.target.value);
+$('bgCustom').oninput = e => setBg(e.target.value);
+$('lightInt').oninput = e => setLight(+e.target.value);
+$('gridToggle').onchange = e => { grid.visible = e.target.checked; };
+setBg('#d9dce3'); setLight(2);
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
