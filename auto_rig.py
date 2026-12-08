@@ -551,10 +551,12 @@ elif mode == "rig":
         ("eyelid.upper.R", P["eye.R"],      P["eye.R"] + Vector((0, -eye_radius * 1.6, 0)), "head", lids_deform),
         ("lip.upper",      P["lip.U"],      P["lip.U"] + Vector((0, -mouth_w * 0.2, 0)), "head", False),
         ("lip.lower",      P["lip.D"],      P["lip.D"] + Vector((0, -mouth_w * 0.2, 0)), "head", False),
-        ("upperarm.L",     P["shoulder.L"], P["elbow.L"],    "chest",         True),
+        ("clavicle.L",     P["chest"].lerp(P["shoulder.L"], 0.25), P["shoulder.L"], "chest", True),
+        ("upperarm.L",     P["shoulder.L"], P["elbow.L"],    "clavicle.L", True),
         ("forearm.L",      P["elbow.L"],    P["wrist.L"],    "upperarm.L",    True),
         ("hand.L",         P["wrist.L"],    P["hand.L"],     "forearm.L",     True),
-        ("upperarm.R",     P["shoulder.R"], P["elbow.R"],    "chest",         True),
+        ("clavicle.R",     P["chest"].lerp(P["shoulder.R"], 0.25), P["shoulder.R"], "chest", True),
+        ("upperarm.R",     P["shoulder.R"], P["elbow.R"],    "clavicle.R", True),
         ("forearm.R",      P["elbow.R"],    P["wrist.R"],    "upperarm.R",    True),
         ("hand.R",         P["wrist.R"],    P["hand.R"],     "forearm.R",     True),
         ("thigh.L",        P["hip.L"],      P["knee.L"],     "hips",          True),
@@ -607,7 +609,7 @@ elif mode == "rig":
 
     for m in body_meshes:
         print("RIG_INFO head_clamped:", clamp_head_region(m, P["head"].z, ed))
-        smooth_all_weights(m)
+        smooth_all_weights(m, factor=0.5, repeat=4)
     select_only(body_meshes + [arm_obj], arm_obj)
 
     if use_lip_weights:
