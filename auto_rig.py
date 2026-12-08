@@ -567,6 +567,23 @@ elif mode == "rig":
         ("foot.R",         P["ankle.R"],    P["toe.R"],      "shin.R",        True),
     ]
 
+    # optional finger bones: 3 bones per finger, built between the wrist and each fingertip pin
+    FINGER_NAMES = ("thumb", "index", "middle", "ring", "pinky")
+    use_fingers = bool(payload.get("fingers")) and all(f"{f}.{s_}" in P for f in FINGER_NAMES for s_ in ("L", "R"))
+    if use_fingers:
+        for s_ in ("L", "R"):
+            wrist = P["wrist." + s_]
+            for f in FINGER_NAMES:
+                tip = P[f"{f}.{s_}"]
+                base = wrist.lerp(tip, 0.15 if f == "thumb" else 0.38)
+                j1, j2 = base.lerp(tip, 0.40), base.lerp(tip, 0.72)
+                parent = f"hand.{s_}"
+                for i, (hd, tl) in enumerate(((base, j1), (j1, j2), (j2, tip)), 1):
+                    nm = f"{f}.{i}.{s_}"
+                    bone_defs.append((nm, hd, tl, parent, True))
+                    parent = nm
+    print("RIG_INFO finger_bones:", use_fingers)
+
     if blink_mode == "weighted_lids":
         for s_ in ("L", "R"):
             bone_defs.append((f"eyelid.lower.{s_}", P["eye." + s_], P["eye." + s_] + Vector((0, -eye_radius * 1.6, 0)), "head", False))
