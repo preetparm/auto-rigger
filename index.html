@@ -127,6 +127,33 @@ label{font-size:12px;color:#d4d4d8}
       <div class="row"><span>Lash</span><input type="color" id="lashColor2" value="#1a1414" style="width:44px;height:26px;padding:1px"></div>
       <label><input type="checkbox" id="lashMatch2" checked> Lashes match skin tone</label>
     </details>
+    <details open><summary>Pose &amp; keyframes (make your own animation)</summary>
+      <div style="font-size:11px;color:#a1a1aa">1) Tick Pose mode. 2) Click a cyan dot (or pick a bone) and drag the rings. 3) Move the Time slider, pose again, click Set keyframe. 4) Press Play. Face sliders (blink, mouth, look) are saved in each keyframe too.</div>
+      <label><input type="checkbox" id="poseOn"> Pose mode</label>
+      <div class="row"><span>Bone</span><select id="poseBone" style="flex:1"></select></div>
+      <div class="row btns"><button id="gizRot" class="primary">Rotate</button><button id="gizMove">Move (hips)</button><button id="gizSpace">Space: World</button></div>
+      <div class="row btns"><button id="boneReset">Reset bone</button><button id="poseReset">Reset all bones</button></div>
+      <div class="row"><span>Length (s)</span><input type="number" id="kfLen" value="2" min="0.2" max="60" step="0.1" style="width:64px"><label><input type="checkbox" id="kfEase" checked> Ease in/out</label></div>
+      <div class="row"><span>Time</span><input type="range" id="kfTime" min="0" max="2" step="0.01" value="0"><span id="kfTimeVal">0.00s</span></div>
+      <div class="row btns"><button id="kfSet" class="primary">Set keyframe</button><button id="kfDel">Delete keyframe</button></div>
+      <div class="row"><span>Keys</span><select id="kfList" style="flex:1"></select></div>
+      <div class="row btns"><button id="kfPlay">Play</button><button id="kfLoopCopy" title="Copies the first pose to the last second so the loop is seamless">First pose to end</button><button id="kfClear">Clear</button></div>
+      <label><input type="checkbox" id="kfLoop" checked> Loop playback</label>
+    </details>
+    <details open><summary>Export animation (FBX / GLB / GIF)</summary>
+      <div class="row"><span>Animation</span>
+        <select id="expSrc" style="flex:1">
+          <option value="manual">My keyframes</option>
+          <option value="motion">Built-in motion (1 loop)</option>
+          <option value="clip">Loaded animation file</option>
+        </select></div>
+      <div class="row"><span>File</span><select id="expFmt"><option value="fbx">FBX</option><option value="glb">GLB</option></select><span>fps</span><input type="number" id="expFps" value="30" min="5" max="60" style="width:54px"></div>
+      <button class="success" id="expBtn">Download rig + animation</button>
+      <div class="row"><span>GIF width</span><select id="gifSize"><option value="320">320</option><option value="480" selected>480</option><option value="640">640</option></select><span>fps</span><input type="number" id="gifFps" value="15" min="5" max="30" style="width:54px"></div>
+      <label><input type="checkbox" id="gifSquare" checked> Crop to a centred square</label>
+      <button class="success" id="gifBtn">Save animation as GIF</button>
+      <div style="font-size:11px;color:#a1a1aa">GIF uses the current background colour (GIF has no soft transparency): pick Green screen or White in Scene if you want to cut it out later.</div>
+    </details>
     <details><summary>Animation (optional): Rokoko / Mixamo / BVH</summary>
       <div style="font-size:11px;color:#a1a1aa">Load .fbx, .bvh or .glb animation. Bones are matched by name, then retargeted in the browser. Check the mapping and click Retarget.</div>
       <input type="file" id="animFile" accept=".fbx,.bvh,.glb,.gltf">
@@ -301,8 +328,8 @@ function mirrorFrom(p) {
   q.position.set(2 * cx - p.position.x, p.position.y, p.position.z);
 }
 
-gizmo.addEventListener('dragging-changed', e => { orbit.enabled = !e.value; if (e.value) pushHistory(); });
-gizmo.addEventListener('objectChange', () => { mirrorFrom(gizmo.object); updateLines(); showSel(); });
+gizmo.addEventListener('dragging-changed', e => { orbit.enabled = !e.value; if (e.value && editMode) pushHistory(); });
+gizmo.addEventListener('objectChange', () => { if (!editMode) return; mirrorFrom(gizmo.object); updateLines(); showSel(); });
 $('pinSel').onchange = e => select(e.target.value);
 ['px','py','pz'].forEach(id => $(id).onchange = () => {
   if (!selName) return; pushHistory();
@@ -502,6 +529,7 @@ async function loadRigged() {
   $('lidColor2').value = $('lidColor').value; $('lashColor2').value = $('lashColor').value; $('lashMatch2').checked = $('lashMatch').checked;
   measureRig();
   buildMorphSliders();
+  capturePoseRest(); initPoseUI();
   $('wSel').innerHTML = '<option value="">(off)</option>' + Object.keys(rigBones).map(n => `<option value="${n}">${n}</option>`).join('');
   $('diag').innerText = '';
   if (modelObj) modelObj.visible = false;
@@ -513,6 +541,7 @@ async function loadRigged() {
 }
 
 function leaveTest() {
+  kf.playing = false; setPoseMode(false); clearPoseUI();
   autoBlink = autoTalk = false; editMode = true; motion.name = 'none'; motion.dirty = false; $('motionSel').value = 'none';
   if (mixer) mixer.stopAllAction();
   if (riggedObj) { scene.remove(riggedObj); riggedObj = null; }
@@ -779,6 +808,285 @@ function applyMotion(dt) {
   BODY_ORDER.forEach(n => rotateBone(n, r[n] || []));
 }
 
+// ---------------------------------------------------------------- manual keyframes + export (FBX / GLB / GIF)
+const FACE_BONE_RE = /^(eye_|eyelid_|lip_)/;          // driven by the face sliders, not posed by hand
+const FACE_IDS = {blink: 'blinkSlider', winkL: 'winkL', winkR: 'winkR', mouth: 'talkSlider', lipU: 'lipU', lipD: 'lipD', lipClose: 'lipClose', lookX: 'lookX', lookY: 'lookY'};
+const kf = {keys: [], time: 0, playing: false, sel: -1};
+let poseOn = false, poseMode = 'rotate', poseSpace = 'world', poseSel = null, exporting = false;
+const markers = {}, restWQ = {}, restWP = {};
+const markerGroup = new THREE.Group(); scene.add(markerGroup);
+const kfLen = () => Math.max(0.2, +$('kfLen').value || 2);
+
+const posableNames = () => {
+  const rank = n => { const i = BODY_ORDER.indexOf(n); return i < 0 ? 100 : i; };
+  return Object.keys(rigBones).filter(n => !FACE_BONE_RE.test(n)).sort((a, b) => rank(a) - rank(b));
+};
+const faceNow = () => { const f = {}; for (const k of Object.keys(FACE_IDS)) f[k] = face[k]; return f; };
+const syncFaceSliders = () => { for (const [k, id] of Object.entries(FACE_IDS)) $(id).value = face[k]; };
+
+function capturePoseRest() {              // world rotation / position of every bone in the untouched rig
+  riggedObj.updateMatrixWorld(true);
+  for (const k of Object.keys(restWQ)) { delete restWQ[k]; delete restWP[k]; }
+  for (const [n, b] of Object.entries(rigBones)) {
+    restWQ[n] = b.getWorldQuaternion(new THREE.Quaternion()); restWP[n] = b.getWorldPosition(new THREE.Vector3());
+  }
+}
+function clearPoseUI() {
+  for (const n of Object.keys(markers)) { markerGroup.remove(markers[n]); markers[n].geometry.dispose(); markers[n].material.dispose(); delete markers[n]; }
+}
+function initPoseUI() {
+  clearPoseUI(); poseOn = false; poseSel = null; $('poseOn').checked = false;
+  const names = posableNames();
+  $('poseBone').innerHTML = names.map(n => `<option value="${n}">${n}</option>`).join('');
+  const r = rigH * 0.014;
+  for (const n of names) {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 12), new THREE.MeshBasicMaterial({color: 0x22d3ee, depthTest: false, transparent: true, opacity: 0.9}));
+    m.name = n; m.renderOrder = 1000; m.visible = false; markerGroup.add(m); markers[n] = m;
+  }
+  resetKeyframes();
+}
+function resetPose() {
+  for (const [n, b] of Object.entries(rigBones)) { if (FACE_BONE_RE.test(n)) continue; b.quaternion.copy(restQ[n]); b.position.copy(restP[n]); }
+}
+// stop built-in motions / loaded clips so they do not fight with the hand-made pose
+function claimPose() {
+  const external = motion.name !== 'none' || !!currentAction;
+  kf.playing = false; $('kfPlay').innerText = 'Play';
+  if (motion.name !== 'none') { motion.name = 'none'; $('motionSel').value = 'none'; }
+  motion.dirty = false;
+  if (mixer) mixer.stopAllAction();
+  currentAction = null;
+  if (kf.keys.length) { evalManual(kf.time); syncFaceSliders(); } else if (external) resetPose();
+}
+function setPoseMode(on) {
+  poseOn = !!on && !!riggedObj; $('poseOn').checked = poseOn;
+  for (const m of Object.values(markers)) m.visible = poseOn;
+  if (poseOn) { claimPose(); selectBone(poseSel && rigBones[poseSel] ? poseSel : (rigBones.hips ? 'hips' : posableNames()[0])); }
+  else if (!editMode) gizmo.detach();
+}
+function selectBone(name) {
+  if (!poseOn || !rigBones[name]) return;
+  poseSel = name; $('poseBone').value = name;
+  if (poseMode === 'translate' && name !== 'hips') poseMode = 'rotate';
+  gizmo.attach(rigBones[name]); gizmo.setMode(poseMode); gizmo.setSpace(poseSpace); gizmo.setSize(0.7);
+  for (const [n, m] of Object.entries(markers)) m.material.color.set(n === name ? 0xf97316 : 0x22d3ee);
+  $('gizRot').classList.toggle('primary', poseMode === 'rotate'); $('gizMove').classList.toggle('primary', poseMode === 'translate');
+}
+function updateMarkers() {
+  if (!poseOn) return;
+  riggedObj.updateMatrixWorld(true);
+  const v = new THREE.Vector3();
+  for (const [n, m] of Object.entries(markers)) { rigBones[n].getWorldPosition(v); m.position.copy(v); }
+}
+$('poseOn').onchange = e => setPoseMode(e.target.checked);
+$('poseBone').onchange = e => selectBone(e.target.value);
+$('gizRot').onclick = () => { poseMode = 'rotate'; if (poseOn) selectBone(poseSel || 'hips'); else setPoseMode(true); };
+$('gizMove').onclick = () => { poseMode = 'translate'; poseSel = 'hips'; if (poseOn) selectBone('hips'); else setPoseMode(true); };
+$('gizSpace').onclick = () => {
+  poseSpace = poseSpace === 'world' ? 'local' : 'world'; $('gizSpace').innerText = 'Space: ' + (poseSpace === 'world' ? 'World' : 'Local');
+  if (poseOn && poseSel) selectBone(poseSel);
+};
+$('boneReset').onclick = () => { const b = rigBones[poseSel]; if (b) { b.quaternion.copy(restQ[poseSel]); b.position.copy(restP[poseSel]); } };
+$('poseReset').onclick = () => resetPose();
+dom.addEventListener('pointerup', e => {
+  if (!poseOn || editMode || gizmo.dragging || Math.hypot(e.clientX - downX, e.clientY - downY) > 4) return;
+  setRay(e);
+  const hits = raycaster.intersectObjects(Object.values(markers).filter(m => m.visible));
+  if (hits.length) selectBone(hits[0].object.name);
+});
+// a built-in motion or a retargeted clip takes over the bones: leave pose mode and stop the keyframe playback
+['motionSel', 'retargetBtn'].forEach(id => $(id).addEventListener(id === 'motionSel' ? 'change' : 'click', () => {
+  if (id === 'motionSel' && $('motionSel').value === 'none') return;
+  kf.playing = false; $('kfPlay').innerText = 'Play'; if (poseOn) setPoseMode(false);
+}));
+
+// ---- keyframes
+function captureKey(t) {
+  const bones = {};
+  for (const n of posableNames()) { const b = rigBones[n]; bones[n] = {q: b.quaternion.toArray(), p: n === 'hips' ? b.position.toArray() : null}; }
+  return {t, bones, face: faceNow()};
+}
+const _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _pa = new THREE.Vector3(), _pb = new THREE.Vector3();
+function evalManual(t) {
+  const ks = kf.keys; if (!ks.length) return;
+  let a = ks[0], b = ks[0], u = 0;
+  if (t >= ks[ks.length - 1].t) a = b = ks[ks.length - 1];
+  else if (t > ks[0].t) {
+    for (let i = 0; i < ks.length - 1; i++) if (t >= ks[i].t && t <= ks[i + 1].t) { a = ks[i]; b = ks[i + 1]; u = (t - a.t) / Math.max(b.t - a.t, 1e-6); break; }
+  }
+  if ($('kfEase').checked) u = u * u * (3 - 2 * u);
+  for (const n of Object.keys(a.bones)) {
+    const bone = rigBones[n]; if (!bone) continue;
+    const ba = a.bones[n], bb = b.bones[n] || ba;
+    _qa.fromArray(ba.q); _qb.fromArray(bb.q); bone.quaternion.slerpQuaternions(_qa, _qb, u);
+    if (ba.p) { _pa.fromArray(ba.p); _pb.fromArray(bb.p || ba.p); bone.position.lerpVectors(_pa, _pb, u); }
+  }
+  for (const k of Object.keys(FACE_IDS)) face[k] = a.face[k] + ((b.face[k] ?? a.face[k]) - a.face[k]) * u;
+}
+function setTime(t) {
+  kf.time = Math.max(0, Math.min(kfLen(), t));
+  $('kfTime').value = kf.time; $('kfTimeVal').innerText = kf.time.toFixed(2) + 's';
+}
+function refreshKeyList() {
+  $('kfList').innerHTML = kf.keys.map((k, i) => `<option value="${i}">${i + 1}: ${k.t.toFixed(2)} s</option>`).join('') || '<option value="-1">(no keyframes yet)</option>';
+  if (kf.sel >= 0 && kf.sel < kf.keys.length) $('kfList').value = kf.sel;
+}
+function resetKeyframes() { kf.keys = []; kf.sel = -1; kf.playing = false; $('kfPlay').innerText = 'Play'; $('kfTime').max = kfLen(); setTime(0); refreshKeyList(); }
+function stepManual(dt) {
+  if (!kf.playing) return;
+  let t = kf.time + dt; const L = kfLen();
+  if (t >= L) { if ($('kfLoop').checked) t %= L; else { t = L; kf.playing = false; $('kfPlay').innerText = 'Play'; } }
+  setTime(t); evalManual(t); syncFaceSliders();
+}
+$('kfTime').oninput = e => { claimPose(); setTime(+e.target.value); evalManual(kf.time); syncFaceSliders(); };
+$('kfLen').onchange = () => {
+  const L = kfLen(), m = new Map();
+  kf.keys.forEach(k => { k.t = Math.min(k.t, L); m.set(k.t, k); });
+  kf.keys = [...m.values()].sort((a, b) => a.t - b.t); kf.sel = -1;
+  $('kfTime').max = L; setTime(kf.time); refreshKeyList();
+};
+const keyAt = t => kf.keys.findIndex(k => Math.abs(k.t - t) < 0.005);
+function putKey(k) { const i = keyAt(k.t); if (i >= 0) kf.keys[i] = k; else { kf.keys.push(k); kf.keys.sort((a, b) => a.t - b.t); } kf.sel = keyAt(k.t); refreshKeyList(); }
+$('kfSet').onclick = () => {
+  if (!riggedObj) return;
+  kf.playing = false; $('kfPlay').innerText = 'Play';
+  putKey(captureKey(Math.round(kf.time * 100) / 100));
+  status(`Keyframe set at ${kf.time.toFixed(2)} s (${kf.keys.length} total). Move the Time slider, pose again, set the next one.`);
+};
+$('kfDel').onclick = () => {
+  const i = kf.sel >= 0 ? kf.sel : keyAt(kf.time); if (i < 0) return;
+  kf.keys.splice(i, 1); kf.sel = -1; refreshKeyList();
+};
+$('kfList').onchange = e => {
+  const i = +e.target.value; if (i < 0 || !kf.keys[i]) return;
+  kf.sel = i; claimPose(); setTime(kf.keys[i].t); evalManual(kf.time); syncFaceSliders();
+};
+$('kfLoopCopy').onclick = () => {
+  if (!kf.keys.length) return;
+  const c = JSON.parse(JSON.stringify(kf.keys[0])); c.t = kfLen(); putKey(c);
+  status('First pose copied to the end, so the loop closes smoothly.');
+};
+$('kfClear').onclick = () => resetKeyframes();
+$('kfPlay').onclick = () => {
+  if (kf.playing) { kf.playing = false; $('kfPlay').innerText = 'Play'; return; }
+  if (!kf.keys.length) { status('Set at least one keyframe first.'); return; }
+  claimPose(); if (kf.time >= kfLen() - 1e-6) setTime(0);
+  kf.playing = true; $('kfPlay').innerText = 'Stop';
+};
+
+// ---- sampling any animation (my keyframes / built-in motion / retargeted clip) frame by frame
+function sourceInfo(src) {
+  if (src === 'manual') {
+    if (!kf.keys.length) throw new Error('Set at least one keyframe first (Pose & keyframes).');
+    return {dur: Math.max(kfLen(), kf.keys[kf.keys.length - 1].t, 0.1), at: t => evalManual(t)};
+  }
+  if (src === 'motion') {
+    if (motion.name === 'none') throw new Error('Pick a built-in motion first (Motion list).');
+    return {dur: 1 / ((FREQ[motion.name] || 1) * mp.speed), at: t => { motion.t = t * mp.speed; applyMotion(0); }};
+  }
+  if (!currentAction) throw new Error('Load an animation file and click Retarget & play first.');
+  const prevT = currentAction.time;
+  return {
+    dur: currentAction.getClip().duration,
+    at: t => { const ts = mixer.timeScale; mixer.timeScale = 1; mixer.setTime(t); mixer.timeScale = ts; },
+    done: () => { currentAction.time = prevT; },
+  };
+}
+function saveRig() {
+  const bones = {};
+  for (const [n, b] of Object.entries(rigBones)) bones[n] = [b.quaternion.clone(), b.position.clone()];
+  return {bones, mt: motion.t, face: faceNow()};
+}
+function loadRig(st) {
+  for (const [n, [q, p]] of Object.entries(st.bones)) { rigBones[n].quaternion.copy(q); rigBones[n].position.copy(p); }
+  motion.t = st.mt; Object.assign(face, st.face);
+}
+async function runSamples(src, fps, maxFrames, cb) {
+  const info = sourceInfo(src);
+  const n = Math.max(2, Math.round(info.dur * fps) + (src === 'motion' ? 0 : 1));   // a motion loop must not repeat its first pose
+  if (n > maxFrames) throw new Error(`Too many frames (${n}, max ${maxFrames}). Lower the fps or shorten the animation.`);
+  const st = saveRig(); exporting = true;
+  try {
+    for (let i = 0; i < n; i++) {
+      info.at(Math.min(i / fps, info.dur));
+      applyFace(); riggedObj.updateMatrixWorld(true);
+      await cb(i, n);
+    }
+  } finally { exporting = false; loadRig(st); riggedObj.updateMatrixWorld(true); if (info.done) info.done(); }
+  return {n, dur: info.dur};
+}
+// per bone: [qx,qy,qz,qw, dx,dy,dz] = change from the rest pose in WORLD space (independent of bone roll). Blender rebuilds the pose from this.
+const _wq = new THREE.Quaternion(), _wp = new THREE.Vector3(), _iq = new THREE.Quaternion();
+function readFrame() {
+  const out = {};
+  for (const [name, b] of Object.entries(rigBones)) {
+    b.getWorldQuaternion(_wq); b.getWorldPosition(_wp);
+    const d = _wq.clone().multiply(_iq.copy(restWQ[name]).invert());
+    if (d.w < 0) d.set(-d.x, -d.y, -d.z, -d.w);
+    const dx = _wp.x - restWP[name].x, dy = _wp.y - restWP[name].y, dz = _wp.z - restWP[name].z;
+    if (Math.abs(d.x) + Math.abs(d.y) + Math.abs(d.z) > 1e-5 || Math.hypot(dx, dy, dz) > 1e-6)
+      out[name] = [d.x, d.y, d.z, d.w, dx, dy, dz].map(v => Math.round(v * 1e6) / 1e6);
+  }
+  return {b: out};
+}
+const downloadBlob = (blob, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
+
+$('expBtn').onclick = async () => {
+  if (!riggedObj || exporting) return;
+  $('expBtn').disabled = true;
+  try {
+    if (colorsDirty) { status('Baking new colours into the file...'); await doRig(true); }
+    const fps = Math.round(Math.min(60, Math.max(5, +$('expFps').value || 30))), fmt = $('expFmt').value;
+    status('Reading the animation...');
+    const frames = [];
+    await runSamples($('expSrc').value, fps, 1800, () => { frames.push(readFrame()); });
+    status(`Exporting ${fmt.toUpperCase()} in Blender (${frames.length} frames, 20-120 s)...`);
+    const res = await fetch('api/anim/' + jobId, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({fps, format: fmt, frames})});
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || data.error || res.statusText);
+    await poll('api/anim/' + jobId);
+    window.location.href = 'api/download-anim/' + jobId + '?fmt=' + fmt + '&t=' + Date.now();
+    status(`Downloading animated_character.${fmt}`);
+  } catch (err) { status('Export error: ' + err.message); }
+  $('expBtn').disabled = false;
+};
+
+$('gifBtn').onclick = async () => {
+  if (!riggedObj || exporting) return;
+  $('gifBtn').disabled = true;
+  const helper = gizmo.getHelper ? gizmo.getHelper() : gizmo, hv = helper.visible;
+  try {
+    status('Loading the GIF encoder...');
+    const {GIFEncoder, quantize, applyPalette} = await import('https://unpkg.com/gifenc@1.0.3/dist/gifenc.esm.js');
+    const fps = Math.round(Math.min(30, Math.max(5, +$('gifFps').value || 15))), ow = +$('gifSize').value;
+    const cw = renderer.domElement.width, ch = renderer.domElement.height, sq = $('gifSquare').checked;
+    const sw = sq ? Math.min(cw, ch) : cw, sh = sq ? Math.min(cw, ch) : ch, sx = (cw - sw) / 2, sy = (ch - sh) / 2;
+    const oh = Math.round(ow * sh / sw);
+    const cv = document.createElement('canvas'); cv.width = ow; cv.height = oh;
+    const cx = cv.getContext('2d', {willReadFrequently: true});
+    const imgs = [];
+    helper.visible = false; markerGroup.visible = false;
+    const {n} = await runSamples($('expSrc').value, fps, 300, (i, total) => {
+      renderer.render(scene, camera);                                   // draw + copy in the same task, or the canvas is blank
+      cx.drawImage(renderer.domElement, sx, sy, sw, sh, 0, 0, ow, oh);
+      imgs.push(cx.getImageData(0, 0, ow, oh).data.slice());
+      if (i % 4 === 3) { status(`Capturing frame ${i + 1} of ${total}...`); return new Promise(r => setTimeout(r)); }
+    });
+    status('Building the GIF...'); await new Promise(r => setTimeout(r));
+    const step = Math.max(1, Math.floor(n / 6)), sample = [];
+    for (let i = 0; i < n; i += step) sample.push(imgs[i]);
+    const all = new Uint8Array(sample.reduce((s, a) => s + a.length, 0)); let o = 0;
+    sample.forEach(a => { all.set(a, o); o += a.length; });
+    const palette = quantize(all, 256), gif = GIFEncoder(), delay = Math.round(1000 / fps);
+    imgs.forEach((d, i) => gif.writeFrame(applyPalette(d, palette), ow, oh, {palette: i === 0 ? palette : undefined, delay}));
+    gif.finish();
+    downloadBlob(new Blob([gif.bytes()], {type: 'image/gif'}), 'animation.gif');
+    status(`GIF saved (${n} frames, ${ow}x${oh}).`);
+  } catch (err) { status('GIF error: ' + err.message); }
+  helper.visible = hv; markerGroup.visible = true;
+  $('gifBtn').disabled = false;
+};
+
 // ---------------------------------------------------------------- diagnostics
 function showWeights(boneName) {
   skinned.forEach(m => {
@@ -820,12 +1128,14 @@ $('diagBtn').onclick = () => {
   requestAnimationFrame(anim);
   const dt = Math.min(clock.getDelta(), 0.1);
   tClock += dt * 2.4;
-  if (riggedObj) {
+  if (riggedObj && !exporting) {
     if (mixer) mixer.update(dt);
     applyMotion(dt);
+    stepManual(dt);
     if (autoBlink) { face.blink = Math.pow(Math.max(0, Math.sin(tClock * 1.4)), 14); $('blinkSlider').value = face.blink.toFixed(2); }
     if (autoTalk) { face.mouth = (Math.sin(tClock * 5.0) * 0.5 + 0.5) * 0.85; $('talkSlider').value = face.mouth.toFixed(2); }
     applyFace();
+    updateMarkers();
   }
   orbit.update();
   renderer.render(scene, camera);
