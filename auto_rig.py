@@ -685,3 +685,142 @@ elif mode == "rig":
     restore_material_flags(read_gltf_materials(args["mesh"]))
     bpy.ops.export_scene.gltf(filepath=args["out"], export_format='GLB', export_morph=True)
     print("RIGGING_SUCCESS", blink_mode)
+
+# ==========================================
+# MODE 4: BAKE A POSE SEQUENCE INTO AN ACTION AND EXPORT FBX / GLB
+# ==========================================
+elif mode == "anim":
+    from mathutils import Matrix, Quaternion
+
+    clear_scene()
+    with open(args["anim"]) as f:
+        adata = json.load(f)
+    fps = max(1, min(120, int(adata.get("fps", 30))))
+    frames = adata["frames"]
+    if not frames:
+        raise RuntimeError("No animation frames received.")
+    fmt = args.get("fmt", "fbx")
+
+    bpy.ops.import_scene.gltf(filepath=args["mesh"])
+    arm = next((o for o in bpy.context.scene.objects if o.type == 'ARMATURE'), None)
+    if arm is None:
+        raise RuntimeError("No armature found in rigged.glb")
+
+    # the glTF importer adds a helper mesh used as bone display shape: drop it so it is not exported
+    for pb in arm.pose.bones:
+        shp = pb.custom_shape
+        if shp is not None:
+            pb.custom_shape = None
+            if shp.name in bpy.data.objects and shp.type == 'MESH' and not shp.modifiers:
+                bpy.data.objects.remove(shp, do_unlink=True)
+
+    # imported bones must not be 'connected', otherwise Blender ignores their location channel
+    try:
+        select_only([arm])
+        bpy.ops.object.mode_set(mode='EDIT')
+        for eb in arm.data.edit_bones:
+            eb.use_connect = False
+        bpy.ops.object.mode_set(mode='OBJECT')
+    except Exception as e:
+        print("RIG_WARN could not clear bone connections:", e)
+
+    bones_in_order = []
+    def _walk(b):
+        bones_in_order.append(b)
+        for c in b.children:
+            _walk(c)
+    for b in arm.data.bones:
+        if b.parent is None:
+            _walk(b)
+
+    rest = {b.name: b.matrix_local.copy() for b in bones_in_order}
+    rest_rot = {n: m.to_quaternion().to_matrix() for n, m in rest.items()}
+    A3 = arm.matrix_world.to_3x3().normalized()
+    A3i = A3.inverted()
+
+    # The browser sends, per frame and per bone, the WORLD-space change from the rest pose:
+    #   [qx, qy, qz, qw, dx, dy, dz]  in three.js axes (Y up).  Blender world = (x, -z, y).
+    # World-space deltas do not depend on bone roll or bone orientation, so any rig imports correctly.
+    tracks = {b.name: {"q": [], "p": []} for b in bones_in_order}
+    prev_q = {}
+    unknown = set()
+    for fr in frames:
+        data = fr.get("b", {})
+        for k in data:
+            if k not in rest:
+                unknown.add(k)
+        Mp = {}
+        for b in bones_in_order:
+            name = b.name
+            d = data.get(name)
+            Mr = rest[name]
+            if d:
+                qb = Quaternion((d[3], d[0], -d[2], d[1]))          # (w, x, -z, y)
+                if qb.magnitude < 1e-9:
+                    qb = Quaternion((1, 0, 0, 0))
+                qb.normalize()
+                Ra = A3i @ qb.to_matrix() @ A3
+                dp = A3i @ Vector((d[4], -d[6], d[5]))
+            else:
+                Ra, dp = Matrix.Identity(3), Vector((0, 0, 0))
+            Mp[name] = Matrix.Translation(Mr.translation + dp) @ (Ra @ rest_rot[name]).to_4x4()
+            if b.parent:
+                rel = rest[b.parent.name].inverted() @ Mr
+                basis = rel.inverted() @ Mp[b.parent.name].inverted() @ Mp[name]
+            else:
+                basis = Mr.inverted() @ Mp[name]
+            q = basis.to_quaternion()
+            pq = prev_q.get(name)
+            if pq is not None and q.dot(pq) < 0:
+                q.negate()
+            prev_q[name] = q
+            tracks[name]["q"].append(q)
+            tracks[name]["p"].append(basis.to_translation())
+    if unknown:
+        print("RIG_WARN bones not found in the rigged file:", ", ".join(sorted(unknown)))
+
+    act = bpy.data.actions.new("Animation")
+    arm.animation_data_create()
+    arm.animation_data.action = act
+    n = len(frames)
+    for b in bones_in_order:
+        name = b.name
+        pb = arm.pose.bones[name]
+        pb.rotation_mode = 'QUATERNION'
+        t = tracks[name]
+        moved_loc = max((p.length for p in t["p"]), default=0.0) > 1e-5
+        chans = [("rotation_quaternion", 4, [list(q) for q in t["q"]])]
+        if moved_loc:
+            chans.append(("location", 3, [list(p) for p in t["p"]]))
+        for path, count, vals in chans:
+            for i in range(count):
+                fc = act.fcurves.new(data_path=f'pose.bones["{name}"].{path}', index=i, action_group=name)
+                fc.keyframe_points.add(n)
+                co = []
+                for fi in range(n):
+                    co.extend((float(fi), float(vals[fi][i])))
+                fc.keyframe_points.foreach_set("co", co)
+                for kp in fc.keyframe_points:
+                    kp.interpolation = 'LINEAR'
+                fc.update()
+    scn = bpy.context.scene
+    scn.render.fps = fps
+    scn.frame_start, scn.frame_end = 0, n - 1
+    scn.frame_set(0)
+    print("RIG_INFO anim_frames:", n, "fps:", fps, "bones:", len(bones_in_order))
+
+    if fmt == "glb":
+        restore_material_flags(read_gltf_materials(args["mesh"]))
+        bpy.ops.export_scene.gltf(filepath=args["out"], export_format='GLB', export_animations=True,
+                                  export_morph=True, export_force_sampling=True)
+    else:
+        common = dict(filepath=args["out"], object_types={'ARMATURE', 'MESH'}, add_leaf_bones=False,
+                      bake_anim=True, bake_anim_use_all_bones=True, bake_anim_use_nla_strips=False,
+                      bake_anim_use_all_actions=False, bake_anim_force_startend_keying=True,
+                      bake_anim_simplify_factor=0.0)
+        try:
+            bpy.ops.export_scene.fbx(path_mode='COPY', embed_textures=True, **common)
+        except Exception as e:      # textures could not be embedded: export without them
+            print("RIG_WARN FBX texture embedding failed, exporting without:", e)
+            bpy.ops.export_scene.fbx(**common)
+    print("ANIM_SUCCESS", fmt)
