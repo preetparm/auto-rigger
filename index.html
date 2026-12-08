@@ -37,6 +37,7 @@ label{font-size:12px;color:#d4d4d8}
       <label><input type="checkbox" id="autoNext" checked> After placing, jump to the next pin</label>
       <div class="row"><span>Depth in body</span><input type="range" id="depth" min="0" max="1" step="0.05" value="0.5"><span id="depthVal">50%</span></div>
       <label><input type="checkbox" id="sym" checked> Symmetry (mirror .L / .R)</label>
+      <label><input type="checkbox" id="fingerOn"> Add finger bones (optional: 5 tip pins per hand)</label>
       <div class="row btns"><button id="undoBtn">Undo</button><button id="redoBtn">Redo</button><button id="xray">X-Ray</button></div>
       <div class="row btns"><button id="resetAuto">Reset to AI</button><button id="tmplBtn">Template</button></div>
       <div class="row btns"><button id="savePins">Save pins</button><button id="loadPinsBtn">Load pins</button></div>
@@ -205,6 +206,11 @@ const EDGES = [['hips','spine'],['spine','chest'],['chest','neck'],['neck','head
   ['hips','hip.L'],['hip.L','knee.L'],['knee.L','ankle.L'],['ankle.L','toe.L'],
   ['hips','hip.R'],['hip.R','knee.R'],['knee.R','ankle.R'],['ankle.R','toe.R']];
 
+const FINGERS = ['thumb', 'index', 'middle', 'ring', 'pinky'];
+const FINGER_PINS = [];
+const FINGER_EDGES = [];
+for (const s2 of ['L', 'R']) for (const f of FINGERS) { FINGER_PINS.push(f + '.' + s2); FINGER_EDGES.push(['wrist.' + s2, f + '.' + s2]); }
+
 let jobId = null, modelObj = null, riggedObj = null, pins = {}, lines = [], autoPins = null;
 let modelSize = 2, pinRadius = 0.03, selName = null, editMode = true, xrayOn = false;
 let history = [], redoStack = [];
@@ -220,7 +226,7 @@ function redo() { if (!redoStack.length) return; history.push(snapshot()); resto
 
 function updateLines() {
   lines.forEach(l => { scene.remove(l); l.geometry.dispose(); }); lines = [];
-  EDGES.forEach(([a, b]) => {
+  EDGES.concat(FINGER_EDGES).forEach(([a, b]) => {
     if (pins[a] && pins[b] && pins[a].visible) {
       const g = new THREE.BufferGeometry().setFromPoints([pins[a].position, pins[b].position]);
       const line = new THREE.Line(g, lineMat); line.renderOrder = 998;
@@ -242,7 +248,37 @@ function buildPins(dict) {
   }
   updateLines();
   if (pins.hips) select('hips');
+  if ($('fingerOn').checked) setFingerPins(true);
 }
+
+// default fingertip positions: along wrist->hand, spread sideways (+Z = front of the character in a T-pose)
+const FINGER_SHAPE = {thumb: [0.62, 0.40], index: [0.95, 0.18], middle: [1.0, 0.0], ring: [0.94, -0.17], pinky: [0.78, -0.32]};
+function setFingerPins(on) {
+  Object.keys(pins).filter(n => FINGER_PINS.includes(n)).forEach(n => { scene.remove(pins[n]); delete pins[n]; });
+  [...$('pinSel').options].filter(o => FINGER_PINS.includes(o.value)).forEach(o => o.remove());
+  if (on) {
+    for (const s2 of ['L', 'R']) {
+      const W = pins['wrist.' + s2], H = pins['hand.' + s2];
+      if (!W || !H) continue;
+      const d = H.position.clone().sub(W.position), len = d.length();
+      for (const f of FINGERS) {
+        const [along, side] = FINGER_SHAPE[f], name = f + '.' + s2;
+        const m = new THREE.Mesh(new THREE.SphereGeometry(pinRadius * 0.55, 12, 12),
+          new THREE.MeshBasicMaterial({color: 0xfde047, depthTest: false}));
+        m.position.copy(W.position).addScaledVector(d, along).add(new THREE.Vector3(0, 0, side * len));
+        m.name = name; m.renderOrder = 999; m.visible = W.visible;
+        scene.add(m); pins[name] = m;
+        const o = document.createElement('option'); o.value = name; o.textContent = name; $('pinSel').appendChild(o);
+      }
+    }
+  } else if (FINGER_PINS.includes(selName)) { selName = null; gizmo.detach(); if (pins.hips) select('hips'); }
+  updateLines();
+}
+$('fingerOn').onchange = e => {
+  if (e.target.checked && !(pins['wrist.L'] && pins['hand.L'])) { e.target.checked = false; status('Upload a model first.'); return; }
+  pushHistory(); setFingerPins(e.target.checked);
+  if (e.target.checked) { select('index.L'); status('Finger tip pins added (yellow). Drag each tip to the end of its finger.'); }
+};
 
 function select(name) {
   if (!pins[name]) return;
@@ -414,7 +450,7 @@ async function doRig(silent) {
   const res = await fetch('api/rig/' + jobId, {
     method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({
-      pins: outPins, blink_mode: $('blinkMode').value,
+      pins: outPins, fingers: $('fingerOn').checked, blink_mode: $('blinkMode').value,
       lid_color: $('lidColor').value,
       lash_color: $('lashMatch').checked ? null : $('lashColor').value,
       lid_scale: +$('lidScale').value, lid_forward: +$('lidFwd').value,
@@ -576,10 +612,12 @@ function applyColors() {
 ['lidColor2', 'lashColor2', 'lashMatch2'].forEach(id => $(id).oninput = applyColors);
 
 // ---------------------------------------------------------------- animation (Rokoko / Mixamo / BVH)
+const FINGER_BASES = {};
+FINGERS.forEach(f => [1, 2, 3].forEach(i => { FINGER_BASES[f + i] = f + '_' + i; FINGER_BASES['hand' + f + i] = f + '_' + i; }));
 const BASES = {hips:'hips', hip:'hips', pelvis:'hips', spine:'spine', spine1:'chest', chest:'chest', neck:'neck', neck1:'neck', head:'head',
   arm:'upperarm', upperarm:'upperarm', uparm:'upperarm', forearm:'forearm', lowerarm:'forearm', hand:'hand',
-  upleg:'thigh', upperleg:'thigh', thigh:'thigh', leg:'shin', lowerleg:'shin', calf:'shin', shin:'shin', foot:'foot'};
-const SIDED = new Set(['upperarm', 'forearm', 'hand', 'thigh', 'shin', 'foot']);
+  upleg:'thigh', ...FINGER_BASES, upperleg:'thigh', thigh:'thigh', leg:'shin', lowerleg:'shin', calf:'shin', shin:'shin', foot:'foot'};
+const SIDED = new Set(['upperarm', 'forearm', 'hand', 'thigh', 'shin', 'foot', ...Object.values(FINGER_BASES)]);
 
 function roleOf(name) {
   const clean = name.replace(/^.*[:|]/, '').replace(/([a-z0-9])([A-Z])/g, '$1_$2');
