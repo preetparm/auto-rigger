@@ -266,6 +266,60 @@ def download_rig(job: str):
     return FileResponse(p, filename="rigged_character.glb")
 
 
+MAX_ANIM_FRAMES = int(os.environ.get("MAX_ANIM_FRAMES", "1800"))
+
+
+def do_anim(job, payload):
+    d = job_dir(job)
+    try:
+        set_state(job, "anim", state="queued", error=None)
+        with sem:
+            set_state(job, "anim", state="running")
+            fmt = "glb" if payload.get("format") == "glb" else "fbx"
+            out_p = f"{d}/animation.{fmt}"
+            if os.path.exists(out_p):
+                os.remove(out_p)
+            with open(f"{d}/anim.json", "w") as f:
+                json.dump(payload, f)
+            run_blender("--mode", "anim", "--mesh", f"{d}/rigged.glb", "--anim", f"{d}/anim.json",
+                        "--out", out_p, "--fmt", fmt)
+            if not os.path.exists(out_p):
+                raise RuntimeError(f"Blender finished but no animation.{fmt} was written.")
+        set_state(job, "anim", state="done", fmt=fmt)
+    except Exception as e:
+        set_state(job, "anim", state="error", error=str(e)[-800:])
+
+
+@app.post("/api/anim/{job}")
+def start_anim(job: str, payload: dict = Body(...)):
+    d = job_dir(job)
+    if not os.path.exists(f"{d}/rigged.glb"):
+        raise HTTPException(404, "Rig the model first (or the job expired).")
+    frames = payload.get("frames")
+    if not isinstance(frames, list) or not frames:
+        raise HTTPException(400, "No animation frames.")
+    if len(frames) > MAX_ANIM_FRAMES:
+        raise HTTPException(413, f"Too many frames (max {MAX_ANIM_FRAMES}). Lower the FPS or the length.")
+    set_state(job, "anim", state="queued", error=None)   # reset so the browser never sees an old "done"
+    threading.Thread(target=do_anim, args=(job, payload), daemon=True).start()
+    return {"ok": True}
+
+
+@app.get("/api/anim/{job}")
+def anim_status(job: str):
+    job_dir(job)
+    return jobs.get(job, {}).get("anim", {"state": "queued"})
+
+
+@app.get("/api/download-anim/{job}")
+def download_anim(job: str, fmt: str = "fbx"):
+    fmt = "glb" if fmt == "glb" else "fbx"
+    p = f"{job_dir(job)}/animation.{fmt}"
+    if not os.path.exists(p):
+        raise HTTPException(404, "No animation exported yet.")
+    return FileResponse(p, filename=f"animated_character.{fmt}")
+
+
 @app.get("/health")
 def health():
     return {"ok": True}
